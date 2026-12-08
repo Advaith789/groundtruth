@@ -1,0 +1,24 @@
+[project]
+name = "groundtruth"
+version = "0.1.0"
+description = "A trust layer that scores a predictive-maintenance agent's outputs against real data and golden labels."
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1",
+    "openai>=1.50",
+    "pydantic>=2.7",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

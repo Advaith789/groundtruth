@@ -1,0 +1,20 @@
+# Data: never commit
+data/
+*.duckdb
+*.duckdb.wal
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Secrets
+.env
+
+# OS
+.DS_Store
+
+# Run outputs
+runs/
