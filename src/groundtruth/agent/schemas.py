@@ -28,6 +28,8 @@ class Claim(BaseModel):
     stat: SensorStat | None
     window_hours: int | None
     value: float | None
+    direction: Literal["up", "down", "flat"] | None = Field(
+        description="sensor_stat only: shift vs 30-day baseline per z_vs_baseline.")
     # error_count: e.g. error1 occurred 3 times in the last 2 days
     error_id: Literal["error1", "error2", "error3", "error4", "error5"] | None
     days: int | None

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from groundtruth.agent.schemas import Diagnosis, Sensor
 from groundtruth.agent.tools import CaseTools
 from groundtruth.data.cases import Case
-from groundtruth.fmea import as_manual
+from groundtruth.fmea import NOTABLE_Z, as_manual
 from groundtruth.llm.budget import BudgetExceeded, TokenLedger
 
 DEFAULT_MODEL = "gpt-4o-mini-2024-07-18"
@@ -61,7 +61,9 @@ Tools (request several at once if useful):
 Rules for the final diagnosis:
 - Every claim must cite the call_id of the tool result it comes from.
 - Copy numbers exactly as they appear in the tool result. Do not round or compute new ones.
-- For sensor_stat claims, window_hours is the window of the cited call.
+- For sensor_stat claims, window_hours is the window of the cited call, and direction is
+  the sensor's shift vs its 30-day baseline from z_vs_baseline: "up" if z >= {NOTABLE_Z},
+  "down" if z <= -{NOTABLE_Z}, otherwise "flat".
 - For error_count claims, count only errors in the cited result, and set days to its window.
 - Only claim what the data shows. If evidence is weak or missing, say insufficient_evidence.
 - components must be empty unless verdict is failure_imminent.
