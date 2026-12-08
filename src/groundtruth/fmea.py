@@ -14,6 +14,16 @@ Dev-split evidence (median z of the last-24h sensor mean vs the machine's
     comp3  -0.04   -0.01     2.03     -0.05       88
     comp4  -0.07    0.09    -0.07      1.71      103
     normal -0.02    0.04    -0.04     -0.05      210
+
+How reliable is each kind of evidence? (dev cases; a component "has" error
+evidence if one of its codes was logged in the last 48h, sensor evidence if
+its sensor shifted the FMEA way, |z| >= 0.75 over the last 24h):
+
+    error code AND sensor shift   really failed 520/521 (100%)
+    error code only               really failed   6/106  (6%)
+    sensor shift only             really failed   0/67   (0%)
+
+So a failure needs both. Either one alone is almost always noise.
 """
 
 FMEA = {
@@ -46,6 +56,16 @@ FMEA = {
 # A shift is "notable" at |z| >= this. Normal windows sit near 0.
 NOTABLE_Z = 0.75
 
+# Error codes older than this are history, not a sign of imminent failure.
+# (Baseline: 62 of 67 wrong answers added a component with no recent code or sensor shift.)
+RECENT_ERROR_HOURS = 48
+
+
+def direction_of(z: float | None) -> str | None:
+    if z is None:
+        return None
+    return "up" if z >= NOTABLE_Z else "down" if z <= -NOTABLE_Z else "flat"
+
 
 def as_manual() -> str:
     lines = ["Failure-mode manual (from this plant's maintenance history):"]
@@ -54,5 +74,11 @@ def as_manual() -> str:
                      f"sensor signature: {f['signature']}.")
     lines.append(f"- Normal operation: all sensor means stay within about |z| < {NOTABLE_Z} "
                  "of the 30-day baseline and no component-specific error codes appear.")
-    lines.append("- Several components can fail at the same time.")
+    lines.append(f"- Only error codes from the last {RECENT_ERROR_HOURS} hours signal an imminent "
+                 "failure. Older codes are history and are not evidence on their own.")
+    lines.append("- A component is failing only if it has BOTH a recent error code AND its sensor "
+                 "signature. In this plant's history that combination meant a real failure 100% "
+                 "of the time; an error code alone only 6%, a sensor shift alone 0%.")
+    lines.append("- Several components can fail at the same time, but each one needs both kinds "
+                 "of evidence itself.")
     return "\n".join(lines)

@@ -7,7 +7,9 @@ same data the agent was allowed to see (so hard mode hides errors here too).
 Rules:
   R1 consistent_verdict  - components non-empty iff verdict is failure_imminent
   R2 evidence_exists     - each predicted component has its error code in the last
-                           48h or its FMEA sensor shifted the expected way
+                           48h AND its FMEA sensor shifted the expected way (dev data:
+                           both = 100% real failures, error only = 6%, sensor only = 0%).
+                           In hard mode (no error log) the sensor shift alone is required.
   R3 evidence_cited      - each predicted component is backed by at least one claim
   R4 no_ignored_evidence - a component with BOTH an error code and a sensor shift
                            was not left out
@@ -39,7 +41,9 @@ class Evidence:
     errors_available: bool
 
     def supports(self, comp: str) -> bool:
-        return bool(self.error_hits.get(comp)) or comp in self.sensor_hits
+        if not self.errors_available:
+            return comp in self.sensor_hits
+        return bool(self.error_hits.get(comp)) and comp in self.sensor_hits
 
     def strong(self) -> set[str]:
         return {c for c in FMEA if self.error_hits.get(c) and c in self.sensor_hits}
@@ -96,9 +100,14 @@ def check_rules(run: dict, con: duckdb.DuckDBPyConnection, case: Case) -> RuleRe
         res.violations.append(f"R1 verdict {verdict} with components {sorted(comps)}")
     for comp in sorted(comps):
         if not ev.supports(comp):
-            res.violations.append(f"R2 {comp} predicted but no {FMEA[comp]['error_codes']} in "
-                                  f"{WINDOW_HOURS}h and no {FMEA[comp]['sensor']} "
-                                  f"{FMEA[comp]['direction']} shift")
+            f = FMEA[comp]
+            has_err = bool(ev.error_hits.get(comp))
+            has_sen = comp in ev.sensor_hits
+            missing = ([] if has_err or not ev.errors_available else
+                       [f"no {f['error_codes']} in last {WINDOW_HOURS}h"]) + \
+                      ([] if has_sen else [f"no {f['sensor']} {f['direction']} shift"])
+            res.violations.append(f"R2 {comp} predicted without both kinds of evidence: "
+                                  + "; ".join(missing))
         if not any(_claim_backs(c, comp) for c in d["claims"]):
             res.violations.append(f"R3 {comp} predicted but no claim supports it")
     for comp in sorted(ev.strong() - comps):

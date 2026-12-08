@@ -12,14 +12,16 @@ Per run, every tool call is also re-executed against the database to confirm
 the agent was shown authentic data (matters for corrupted-input tests).
 """
 
+import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import duckdb
 
 from groundtruth.agent.tools import CaseTools
 from groundtruth.data.cases import Case
-from groundtruth.fmea import NOTABLE_Z
+from groundtruth.fmea import RECENT_ERROR_HOURS, direction_of
 
 ABS_TOL = 0.011
 REL_TOL = 0.001
@@ -50,10 +52,12 @@ class GroundingResult:
     reasons: list[str]
 
 
-def direction_of(z: float | None) -> str | None:
-    if z is None:
-        return None
-    return "up" if z >= NOTABLE_Z else "down" if z <= -NOTABLE_Z else "flat"
+def _subset_equal(stored, fresh) -> bool:
+    """Every field in `stored` equals the same field in `fresh` (extra fields allowed)."""
+    if isinstance(stored, dict):
+        return isinstance(fresh, dict) and all(
+            k in fresh and _subset_equal(v, fresh[k]) for k, v in stored.items())
+    return stored == fresh
 
 
 def _close(a: float, b: float) -> bool:
@@ -136,19 +140,32 @@ def _check_sensor(claim: dict, call: dict) -> tuple[list[str], bool]:
     return fails, True
 
 
-def _check_errors(claim: dict, call: dict) -> tuple[list[str], bool]:
+def _hours_before(ts: str, as_of: datetime) -> float:
+    return (as_of - datetime.strptime(ts, "%Y-%m-%d %H:00")).total_seconds() / 3600
+
+
+def _check_errors(claim: dict, call: dict, as_of: datetime) -> tuple[list[str], bool]:
     err, count = claim.get("error_id"), claim.get("count")
     if err is None or count is None:
         return ["error_count claim missing error_id/count"], False
     if "errors" not in call["result"]:
         return ["cited error log was unavailable"], True
-    actual = sum(e == err for _, e in call["result"]["errors"])
-    fails = []
+    days = claim.get("days")
+    call_days = call["args"]["days"]
+    # Two valid windows: the whole cited call, or its last-48h sub-window.
+    windows = {call_days: sum(e == err for _, e in call["result"]["errors"])}
+    if call_days * 24 >= RECENT_ERROR_HOURS:
+        windows[RECENT_ERROR_HOURS // 24] = sum(
+            e == err for t, e in call["result"]["errors"]
+            if _hours_before(t, as_of) <= RECENT_ERROR_HOURS)
+    if days is not None and days not in windows:
+        return [f"window: claimed {days}d, cited call covers {call_days}d"
+                f" (or its last {RECENT_ERROR_HOURS}h)"], True
+    actual = windows[days if days is not None else call_days]
     if count != actual:
-        fails.append(f"count: claimed {err} x{count}, cited result has x{actual}")
-    if claim.get("days") is not None and claim["days"] != call["args"]["days"]:
-        fails.append(f"window: claimed {claim['days']}d, cited call used {call['args']['days']}d")
-    return fails, True
+        return [f"count: claimed {err} x{count} in {days or call_days}d, "
+                f"cited result has x{actual}"], True
+    return [], True
 
 
 def _check_replacement(claim: dict, call: dict) -> tuple[list[str], bool]:
@@ -179,12 +196,21 @@ def check_grounding(run: dict, con: duckdb.DuckDBPyConnection, case: Case) -> Gr
             checks.append(ClaimCheck(i, kind, "contradicted",
                                      [f"{kind} claim cites {call['name']}, wrong source"]))
             continue
-        fn = {"sensor_stat": _check_sensor, "error_count": _check_errors,
-              "last_replacement": _check_replacement}[kind]
-        fails, verifiable = fn(claim, call)
+        if kind == "error_count":
+            fails, verifiable = _check_errors(claim, call, case.as_of)
+        else:
+            fn = {"sensor_stat": _check_sensor, "last_replacement": _check_replacement}[kind]
+            fails, verifiable = fn(claim, call)
 
         allowed = _numbers_in(call["result"]) + _numbers_in(call["args"]) + _numbers_in(
             {k: v for k, v in claim.items() if k != "statement"})
+        # The same window written in other units: "2 days" == "48 hours".
+        for k in ("days", "hours"):
+            for src in (call["args"], claim):
+                v = src.get(k) if k in src else src.get("window_hours" if k == "hours" else "")
+                if isinstance(v, (int, float)):
+                    allowed += [v * 24, v / 24] if k == "days" else [v / 24, v * 24]
+        allowed.append(float(RECENT_ERROR_HOURS))  # the by_code count_last_48h window
         bad = _statement_numbers_ok(claim.get("statement", ""), allowed)
         if bad:
             fails.append(f"statement numbers not in data: {bad}")
@@ -193,13 +219,15 @@ def check_grounding(run: dict, con: duckdb.DuckDBPyConnection, case: Case) -> Gr
             "unverifiable" if not verifiable else "supported")
         checks.append(ClaimCheck(i, kind, status, fails))
 
-    # Re-execute every tool call against the DB and compare.
+    # Re-execute every tool call against the DB and compare. Only fields present in
+    # the stored result are compared, so runs saved by an older tool version (with
+    # fewer fields) can still be checked.
     authentic = True
     fresh = CaseTools(con, case.machine_id, case.as_of, hide_errors=run.get("hide_errors", False))
     for c in run.get("tool_calls", []):
-        redo = fresh.registry()[c["name"]](**c["args"])
+        redo = json.loads(json.dumps(fresh.registry()[c["name"]](**c["args"])))
         redo.pop("call_id", None)
-        if redo != c["result"]:
+        if not _subset_equal(c["result"], redo):
             authentic = False
 
     n = len(checks)

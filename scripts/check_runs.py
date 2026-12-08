@@ -78,11 +78,25 @@ def main() -> None:
                     print(f"   - {reason}")
 
     n = len(rows)
-    ok = [x for x in rows if x["run"]["status"] == "ok"]
+    ok = [x for x in rows if x["run"]["diagnosis"]]
     print(f"\n=== {run_dir.name}: {n} runs, {len({x['case'].case_id for x in rows})} cases ===")
-    print(f"completed runs:        {pct(len(ok), n)}")
+    print(f"runs with a diagnosis: {pct(len(ok), n)}")
     tok = sum(x["run"]["input_tokens"] + x["run"]["output_tokens"] for x in rows)
     print(f"tokens:                {tok:,} total, {tok // max(n, 1):,} per run")
+
+    # Verify-and-repair: judge the first answer and the repaired answer by golden labels.
+    repaired = [x for x in rows if x["run"].get("repairs")]
+    if repaired:
+        def first(x):
+            d0 = x["run"].get("initial_diagnosis") or x["run"]["diagnosis"]
+            return exact_match(d0["components"], x["case"].label) if d0 else False
+        print(f"\nrepair: {len(repaired)} runs sent back for revision")
+        print(f"   accuracy before repair: {pct(sum(first(x) for x in rows), n)}")
+        print(f"   accuracy after repair:  {pct(sum(x['correct'] for x in rows), n)}")
+        print(f"   wrong -> right: {sum(not first(x) and x['correct'] for x in repaired)}   "
+              f"right -> wrong: {sum(first(x) and not x['correct'] for x in repaired)}   "
+              f"incomplete: {sum(x['run']['status'] == 'repair_incomplete' for x in rows)}")
+        print("   (checks below run on the final answers, which were repaired against them)")
 
     # Accuracy vs the rule baseline on the same cases.
     print(f"\nagent accuracy:        {pct(sum(x['correct'] for x in rows), n)}")

@@ -17,6 +17,7 @@ from typing import Any
 import duckdb
 
 from groundtruth.config import SENSORS
+from groundtruth.fmea import RECENT_ERROR_HOURS, direction_of
 
 MAX_TELEMETRY_HOURS = 168   # 7 days
 MAX_EVENT_DAYS = 90
@@ -90,6 +91,8 @@ class CaseTools:
                 "pct_change_vs_baseline": pct_vs_base, "z_vs_baseline": z_vs_base,
                 "n_hours": n,
             }.items()}
+            # Stated by the tool so the agent never has to interpret z itself.
+            sensors[s]["direction"] = direction_of(sensors[s]["z_vs_baseline"])
         return self._record("get_telemetry_summary", {"hours": hours},
                             {"window_hours": hours, "sensors": sensors})
 

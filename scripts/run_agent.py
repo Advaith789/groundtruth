@@ -3,6 +3,7 @@
     python scripts/run_agent.py --n 3                # 3 dev cases, 1 run each
     python scripts/run_agent.py --n 20 --runs 5      # consistency data
     python scripts/run_agent.py --n 3 --hide-errors  # hard mode
+    python scripts/run_agent.py --n 20 --runs 5 --repair   # verify-and-repair
 
 Every request goes through the zero-spend TokenLedger. Dev split only: the
 test split is reserved for the final evaluation.
@@ -24,6 +25,7 @@ from groundtruth.data.cases import load_cases
 from groundtruth.data.load import connect
 from groundtruth.eval.metrics import exact_match
 from groundtruth.llm.budget import TokenLedger
+from groundtruth.trust.verify import make_verifier
 
 
 def pick_cases(cases, n: int, seed: int):
@@ -42,6 +44,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--hide-errors", action="store_true")
+    ap.add_argument("--repair", action="store_true",
+                    help="verify each final answer and send failures back once for revision")
     args = ap.parse_args()
 
     key = dotenv_values(ROOT / ".env").get("OPENAI_API_KEY")
@@ -61,14 +65,17 @@ def main() -> None:
         for case in cases:
             for r in range(args.runs):
                 tools = CaseTools(con, case.machine_id, case.as_of, hide_errors=args.hide_errors)
-                run = run_agent(client, ledger, tools, case, args.model)
+                verifier = make_verifier(con, case) if args.repair else None
+                run = run_agent(client, ledger, tools, case, args.model, verifier=verifier)
                 record = {"run_index": r, "label": list(case.label), "kind": case.kind, **asdict(run)}
                 f.write(json.dumps(record, default=str) + "\n")
                 pred = tuple(run.diagnosis["components"]) if run.diagnosis else None
                 ok = exact_match(pred, case.label) if pred is not None else None
                 print(f"{case.case_id} run{r} [{run.status}] label={list(case.label)} "
                       f"pred={list(pred) if pred is not None else None} correct={ok} "
-                      f"steps={run.steps} tokens={run.input_tokens}+{run.output_tokens} "
+                      + (f" (was {run.initial_diagnosis['components']}, repaired)"
+                         if run.initial_diagnosis else "")
+                      + f" steps={run.steps} tokens={run.input_tokens}+{run.output_tokens} "
                       f"{run.latency_s}s" + (f" err={run.error}" if run.error else ""))
                 if run.status == "budget":
                     print("Budget guard stopped the run.")

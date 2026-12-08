@@ -91,6 +91,13 @@ def test_identifier_numbers_are_not_data(con, strong_case, good_run):
     assert check_grounding(_mutate(good_run, f), con, strong_case).n_contradicted == 0
 
 
+def test_window_in_other_units_is_not_flagged(con, strong_case, good_run):
+    def f(d):
+        d["claims"][1]["statement"] = d["claims"][1]["statement"].replace("2 days", "48 hours")
+    g = check_grounding(_mutate(good_run, f), con, strong_case)
+    assert g.n_contradicted == 0, g.reasons
+
+
 def test_tampered_tool_result_detected(con, strong_case, good_run):
     run = copy.deepcopy(good_run)
     run["tool_calls"][0]["result"]["sensors"]["volt"]["mean"] += 1
