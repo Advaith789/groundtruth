@@ -5,8 +5,12 @@
     python scripts/run_agent.py --n 3 --hide-errors  # hard mode
     python scripts/run_agent.py --n 20 --runs 5 --repair   # verify-and-repair
 
-Every request goes through the zero-spend TokenLedger. Dev split only: the
-test split is reserved for the final evaluation.
+Every request goes through the zero-spend TokenLedger. Dev split by default.
+
+    python scripts/run_agent.py --split test --n 30 --runs 3 --repair --final
+
+The test split is the held-out final evaluation: it needs --final and runs only
+once (a marker file in runs/ blocks a second attempt, so nobody tunes on it).
 """
 
 import argparse
@@ -46,7 +50,17 @@ def main() -> None:
     ap.add_argument("--hide-errors", action="store_true")
     ap.add_argument("--repair", action="store_true",
                     help="verify each final answer and send failures back once for revision")
+    ap.add_argument("--split", choices=["dev", "test"], default="dev")
+    ap.add_argument("--final", action="store_true",
+                    help="required with --split test: confirms this is the one held-out run")
     args = ap.parse_args()
+
+    marker = RUNS_DIR / "FINAL_TEST_RUN"
+    if args.split == "test":
+        if not args.final:
+            raise SystemExit("--split test is the held-out evaluation; pass --final to confirm")
+        if marker.exists():
+            raise SystemExit(f"held-out test run already done: {marker.read_text().strip()}")
 
     key = dotenv_values(ROOT / ".env").get("OPENAI_API_KEY")
     if not key:
@@ -56,10 +70,12 @@ def main() -> None:
     print(f"tokens used today (UTC) before this run: {ledger.used_today():,} / {ledger.daily_cap:,}")
 
     con = connect()
-    cases = pick_cases(load_cases(con, "dev"), args.n, args.seed)
+    cases = pick_cases(load_cases(con, args.split), args.n, args.seed)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out_dir = RUNS_DIR / stamp
     out_dir.mkdir(parents=True, exist_ok=True)
+    if args.split == "test":
+        marker.write_text(f"{stamp} {vars(args)}\n")
 
     with open(out_dir / "runs.jsonl", "w") as f:
         for case in cases:

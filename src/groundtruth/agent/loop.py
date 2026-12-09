@@ -13,7 +13,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from openai import OpenAI
 from pydantic import BaseModel, Field
@@ -68,7 +68,8 @@ Rules for the final diagnosis:
 - For sensor_stat claims, window_hours is the window of the cited call, and direction is
   the direction field from the cited result.
 - For error_count claims, copy count from by_code: either `count` with days = the call's
-  days, or `count_last_48h` with days = 2.
+  days, or `count_last_48h` with days = 2. For "no errors" / all codes combined, set
+  error_id to null and count to the total over that window.
 - Only claim what the data shows. If evidence is weak or missing, say insufficient_evidence.
 - Every verdict needs claims, no_failure too: cite the flat sensors and the recent error
   counts (count_last_48h, which may be 0) that show nothing is failing.
@@ -125,6 +126,20 @@ def _run_tool(tools: CaseTools, req: ToolRequest) -> dict:
 Verifier = Callable[[dict], list[str]]
 
 
+@dataclass(frozen=True)
+class Domain:
+    """What changes between use cases: prompt, step schema, alert text, tool dispatch.
+    The loop, budget guard, and verify-and-repair are shared."""
+    name: str
+    system_prompt: str
+    step_model: type[BaseModel]
+    alert: Callable[[Any, bool], str]          # (case, hide_errors) -> first user message
+    run_tool: Callable[[Any, Any], dict]       # (tools, request) -> tool result
+
+
+AZURE = Domain("azure", SYSTEM_PROMPT, AgentStep, _alert_message, _run_tool)
+
+
 def _feedback_message(reasons: list[str]) -> str:
     lines = "\n".join(f"- {r}" for r in reasons)
     return ("VERIFICATION FAILED. An automatic checker compared your diagnosis with the data "
@@ -135,11 +150,11 @@ def _feedback_message(reasons: list[str]) -> str:
 
 def run_agent(client: OpenAI, ledger: TokenLedger, tools: CaseTools, case: Case,
               model: str = DEFAULT_MODEL, verifier: Verifier | None = None,
-              max_repairs: int = 1) -> AgentRun:
+              max_repairs: int = 1, domain: Domain = AZURE) -> AgentRun:
     """Run the agent. With a verifier, a failing final diagnosis is sent back once
     with the checker's reasons (external feedback), and the agent may revise it."""
-    messages = [{"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": _alert_message(case, tools.hide_errors)}]
+    messages = [{"role": "system", "content": domain.system_prompt},
+                {"role": "user", "content": domain.alert(case, tools.hide_errors)}]
     run = AgentRun(case.case_id, model, tools.hide_errors, None, "max_steps", 0, 0, 0, 0.0)
     max_steps = MAX_STEPS + (REPAIR_EXTRA_STEPS * max_repairs if verifier else 0)
     step_limit = MAX_STEPS               # moves out when a repair round starts
@@ -149,7 +164,7 @@ def run_agent(client: OpenAI, ledger: TokenLedger, tools: CaseTools, case: Case,
             run.steps = step
             ledger.check(model, _estimate_tokens(messages))
             resp = client.chat.completions.parse(
-                model=model, messages=messages, response_format=AgentStep,
+                model=model, messages=messages, response_format=domain.step_model,
                 max_completion_tokens=MAX_OUTPUT_TOKENS,
             )
             usage = resp.usage
@@ -161,7 +176,7 @@ def run_agent(client: OpenAI, ledger: TokenLedger, tools: CaseTools, case: Case,
             if msg.refusal:
                 run.status, run.error = "refusal", msg.refusal
                 break
-            parsed: AgentStep | None = msg.parsed
+            parsed = msg.parsed
             if parsed is None:
                 run.status, run.error = "parse_error", resp.choices[0].finish_reason
                 break
@@ -190,7 +205,7 @@ def run_agent(client: OpenAI, ledger: TokenLedger, tools: CaseTools, case: Case,
 
             if step >= step_limit:
                 break
-            results = [_run_tool(tools, r) for r in parsed.tool_requests]
+            results = [domain.run_tool(tools, r) for r in parsed.tool_requests]
             if not results:
                 results = [{"error": "no tool_requests given; request tools or give final"}]
             note = "" if step < step_limit - 1 else " This is your last turn: give the final diagnosis."

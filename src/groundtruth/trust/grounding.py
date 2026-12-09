@@ -145,25 +145,30 @@ def _hours_before(ts: str, as_of: datetime) -> float:
 
 
 def _check_errors(claim: dict, call: dict, as_of: datetime) -> tuple[list[str], bool]:
+    # error_id=None means "all codes combined" (e.g. "no errors in the last 48h" -> count=0).
     err, count = claim.get("error_id"), claim.get("count")
-    if err is None or count is None:
-        return ["error_count claim missing error_id/count"], False
+    if count is None:
+        return ["error_count claim missing count"], False
     if "errors" not in call["result"]:
         return ["cited error log was unavailable"], True
     days = claim.get("days")
     call_days = call["args"]["days"]
+
+    def hit(e: str) -> bool:
+        return err is None or e == err
+
     # Two valid windows: the whole cited call, or its last-48h sub-window.
-    windows = {call_days: sum(e == err for _, e in call["result"]["errors"])}
+    windows = {call_days: sum(hit(e) for _, e in call["result"]["errors"])}
     if call_days * 24 >= RECENT_ERROR_HOURS:
         windows[RECENT_ERROR_HOURS // 24] = sum(
-            e == err for t, e in call["result"]["errors"]
+            hit(e) for t, e in call["result"]["errors"]
             if _hours_before(t, as_of) <= RECENT_ERROR_HOURS)
     if days is not None and days not in windows:
         return [f"window: claimed {days}d, cited call covers {call_days}d"
                 f" (or its last {RECENT_ERROR_HOURS}h)"], True
     actual = windows[days if days is not None else call_days]
     if count != actual:
-        return [f"count: claimed {err} x{count} in {days or call_days}d, "
+        return [f"count: claimed {err or 'all codes'} x{count} in {days or call_days}d, "
                 f"cited result has x{actual}"], True
     return [], True
 

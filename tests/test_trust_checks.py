@@ -136,3 +136,20 @@ def test_rules_catch_inconsistency(con, strong_case, good_run, verdict, comps, a
             d["components"] = comps
     r = check_rules(_mutate(good_run, f), con, strong_case)
     assert any(v.startswith(rule) for v in r.violations), r.violations
+
+
+def test_all_codes_error_count(con, strong_case, good_run):
+    """error_id=None counts every code: a correct total passes, a false 'no errors' fails."""
+    errs = next(c for c in good_run["tool_calls"] if c["name"] == "get_errors")
+    total = len(errs["result"]["errors"])
+    base = {"kind": "error_count", "source_call_id": errs["call_id"], "sensor": None,
+            "stat": None, "window_hours": None, "value": None, "direction": None,
+            "error_id": None, "days": 2, "component": None, "date": None}
+    ok = _mutate(good_run, lambda d: d["claims"].append(
+        dict(base, statement=f"{total} errors in the last 2 days", count=total)))
+    g = check_grounding(ok, con, strong_case)
+    assert g.n_supported == g.n_claims, g.reasons
+    assert total > 0  # strong case has a recent error, so "no errors" is slop
+    bad = _mutate(good_run, lambda d: d["claims"].append(
+        dict(base, statement="no errors in the last 2 days", count=0)))
+    assert any("all codes" in r for r in check_grounding(bad, con, strong_case).reasons)

@@ -31,7 +31,9 @@ class Claim(BaseModel):
     direction: Literal["up", "down", "flat"] | None = Field(
         description="sensor_stat only: shift vs 30-day baseline per z_vs_baseline.")
     # error_count: e.g. error1 occurred 3 times in the last 2 days
-    error_id: Literal["error1", "error2", "error3", "error4", "error5"] | None
+    error_id: Literal["error1", "error2", "error3", "error4", "error5"] | None = Field(
+        description="error_count only: the code counted, or null for all codes combined "
+                    "(e.g. 'no errors in the last 2 days' is error_id=null, days=2, count=0).")
     days: int | None
     count: int | None
     # last_replacement: e.g. comp2 was last replaced on 2015-03-01

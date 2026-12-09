@@ -5,6 +5,7 @@ description = "A trust layer that scores a predictive-maintenance agent's output
 requires-python = ">=3.11"
 dependencies = [
     "duckdb>=1.1",
+    "numpy>=1.26",
     "openai>=1.50",
     "pydantic>=2.7",
     "python-dotenv>=1.0",
